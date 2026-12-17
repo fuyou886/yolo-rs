@@ -1,0 +1,11 @@
+[package]
+name = "yolod-qnn"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "yolod_qnn"
+path = "src/main.rs"
+
+[dependencies]
+yolod = { path = "../yolod" }

@@ -1,0 +1,15 @@
+[package]
+name = "yolod"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "yolod"
+path = "src/lib.rs"
+
+[[bin]]
+name = "yolod"
+path = "src/main.rs"
+
+[dependencies]
+paradise-sdk = { path = "../paradise-sdk" }

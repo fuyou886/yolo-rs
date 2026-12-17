@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:16px;background:#111;color:#eee;font:14px/1.5 -apple-system,sans-serif}
+h1{font-size:16px;margin:0 0 14px;font-weight:600}
+.row{margin:12px 0}
+.lab{display:flex;justify-content:space-between;color:#aaa;font-size:13px}
+.val{color:#7ee787;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;margin:6px 0;accent-color:#58a6ff}
+.st{white-space:pre-wrap;color:#8b949e;font-size:12px;background:#1a1a1a;border-radius:8px;padding:10px;margin-top:16px}
+.dbg{white-space:pre-wrap;color:#666;font-size:11px;margin-top:8px;word-break:break-all}
+button{display:block;width:100%;padding:14px;border:0;border-radius:10px;font-size:16px;font-weight:600;color:#fff;background:#238636;margin-bottom:14px}
+button:disabled{background:#333;color:#777}
+#sw.off{background:#3a3a3a;color:#9a9a9a}
+#boot{font-size:14px;padding:10px;background:#1f6feb}
+#boot.off{background:#3a3a3a;color:#9a9a9a}
+#save{font-size:15px;padding:12px;background:#1f6feb;margin-top:16px}
+#msg{display:none;margin-top:12px;padding:14px;border-radius:10px;font-size:15px;font-weight:600;color:#fff;background:#238636;text-align:center}
+#msg.show{display:block}
+#msg.err{background:#b62324}
+</style></head><body>
+<button id="sw" disabled>读取中…</button>
+<h1>yolod</h1>
+<div class="row"><div class="lab"><span>速度</span><span class="val" id="vs">-</span></div>
+<input type="range" id="speed" min="1" max="300" step="1" value="100"></div>
+<div class="row"><div class="lab"><span>平滑</span><span class="val" id="vm">-</span></div>
+<input type="range" id="smooth" min="0" max="20" step="1" value="5"></div>
+<div class="row"><div class="lab"><span>范围</span><span class="val" id="vr">-</span></div>
+<input type="range" id="roi" min="100" max="1264" step="20" value="400"></div>
+<button id="boot" disabled>开机自动加载驱动：读取中…</button>
+<button id="save" disabled>保存配置</button>
+<div id="msg"></div>
+<div class="st" id="stat">-</div>
+<div class="dbg" id="dbg">starting</div>
+<script>
+var BASE = '/data/adb/modules/yolo';
+var DBG = document.getElementById('dbg');
+var STAT = document.getElementById('stat');
+var SW = document.getElementById('sw');
+var SAVE = document.getElementById('save');
+var BOOT = document.getElementById('boot');
+var bootOn = true;
+var EL = {
+  speed: document.getElementById('speed'),
+  smooth: document.getElementById('smooth'),
+  roi: document.getElementById('roi')
+};
+var enabled = true;
+var MSG = document.getElementById('msg');
+var msgTimer = null;
+function log(s) { DBG.textContent = String(s).slice(0, 400); }
+function flash(text, ok) {
+  MSG.textContent = text;
+  MSG.className = 'show' + (ok === false ? ' err' : '');
+  if (msgTimer) clearTimeout(msgTimer);
+  msgTimer = setTimeout(function () { MSG.className = ''; }, 5000);
+}
+window.onerror = function (m, s, l) { log('ERR ' + m + ' @' + l); return false; };
+function run(cmd) {
+  const K = window.ksu || window.kernelsu || window.KernelSU;
+  if (!K || !K.exec) return Promise.reject(new Error('没有 KSU 桥'));
+  return Promise.resolve(K.exec(cmd)).then(function (r) {
+    if (typeof r === 'string') { try { r = JSON.parse(r); } catch (e) {} }
+    if (r && typeof r === 'object') {
+      var code = (r.errno !== undefined) ? r.errno : r.code;
+      if (code) throw new Error('errno=' + code + ' ' + (r.stderr || ''));
+      if (r.stdout !== undefined) return String(r.stdout);
+      if (r.out !== undefined) return String(r.out);
+      return JSON.stringify(r);
+    }
+    return (r === undefined || r === null) ? '' : String(r);
+  });
+}
+function renderSw() {
+  SW.textContent = enabled ? '运行中…' : '休眠中…';
+  SW.className = enabled ? '' : 'off';
+}
+function renderBoot() {
+  BOOT.textContent = '开机自动加载驱动：' + (bootOn ? '开' : '关');
+  BOOT.className = bootOn ? '' : 'off';
+}
+function syncSpans() {
+  document.getElementById('vs').textContent = EL.speed.value;
+  document.getElementById('vm').textContent = EL.smooth.value;
+  document.getElementById('vr').textContent = EL.roi.value;
+}
+function parseKV(t) {
+  var m = {};
+  String(t).trim().split(/[\s]+/).forEach(function (p) {
+    var i = p.indexOf('=');
+    if (i > 0) m[p.slice(0, i)] = p.slice(i + 1);
+  });
+  return m;
+}
+function pull() {
+  return run('sh ' + BASE + '/cfg.sh get').then(function (t) {
+    var m = parseKV(t);
+    if (m.speed === undefined) throw new Error('cfg.sh get 输出异常 [' + JSON.stringify(String(t).slice(0, 80)) + ']');
+    EL.speed.value = m.speed;
+    if (m.smooth !== undefined) EL.smooth.value = m.smooth;
+    if (m.roi !== undefined) EL.roi.value = m.roi;
+    enabled = m.enable !== '0';
+    bootOn = m.boot !== '0';
+    syncSpans(); renderSw(); renderBoot();
+    log('已读取配置: ' + String(t).trim().replace(/\n/g, ' '));
+  });
+}
+function push() {
+  return run('sh ' + BASE + '/cfg.sh set speed=' + EL.speed.value + ' smooth=' + EL.smooth.value + ' roi=' + EL.roi.value)
+    .then(function (out) {
+      return run('sh ' + BASE + '/cfg.sh get').then(function (t) {
+        var m = parseKV(t);
+        log('已保存(' + String(out).trim() + '): ' + String(t).trim());
+        flash('已保存 ✓  速度 ' + m.speed + ' · 平滑 ' + m.smooth + ' · 范围 ' + m.roi, true);
+        var txt = SAVE.textContent;
+        SAVE.textContent = '已保存 ✓';
+        setTimeout(function () { SAVE.textContent = txt; }, 1500);
+      });
+    });
+}
+function toggle() {
+  enabled = !enabled;
+  renderSw();
+  return run('sh ' + BASE + '/cfg.sh set enable=' + (enabled ? 1 : 0)).then(function (out) {
+    log((enabled ? '已开启' : '已关闭') + ' (' + String(out).trim() + ')');
+    flash(enabled ? '已开启 · 运行中…' : '已关闭 · 休眠中…', true);
+  });
+}
+function toggleBoot() {
+  bootOn = !bootOn;
+  renderBoot();
+  return run('sh ' + BASE + '/cfg.sh set boot=' + (bootOn ? 1 : 0)).then(function (out) {
+    log('开机自动加载=' + (bootOn ? 1 : 0) + ' (' + String(out).trim() + ')');
+    flash(bootOn ? '开机自动加载已开启' : '开机自动加载已关闭', true);
+  }).catch(function (e) {
+    bootOn = !bootOn;
+    renderBoot();
+    throw e;
+  });
+}
+function tick() {
+  return run('cat ' + BASE + '/status.txt').then(function (t) {
+    t = String(t).trim();
+    if (!t) { STAT.textContent = '-'; return; }
+    var m = parseKV(t.split(/\s+/).join('\n'));
+    STAT.textContent = (m.run === '1' ? '运行中' : '等待游戏') +
+      '　帧率 ' + (m.fps || '0') + '　命中 ' + (m.hit || '0') +
+      '　速度 ' + (m.speed || '-') + '　平滑 ' + (m.smooth || '-') + '　范围 ' + (m.roi || '-');
+  }).catch(function () { STAT.textContent = '-'; });
+}
+SAVE.onclick = function () { push().catch(function (e) { log('保存失败: ' + e.message); flash('保存失败: ' + e.message, false); }); };
+SW.onclick = function () { toggle().catch(function (e) { log('切换失败: ' + e.message); flash('切换失败: ' + e.message, false); }); };
+BOOT.onclick = function () { toggleBoot().catch(function (e) { log('切换失败: ' + e.message); flash('切换失败: ' + e.message, false); }); };
+Object.keys(EL).forEach(function (k) { EL[k].oninput = syncSpans; });
+(function init() {
+  pull().then(function () {
+    SAVE.disabled = false;
+    SW.disabled = false;
+    BOOT.disabled = false;
+    tick();
+    setInterval(tick, 2000);
+  }).catch(function (e) {
+    log('读取配置失败: ' + e.message + '，2 秒后重试…');
+    flash('读取配置失败: ' + e.message, false);
+    setTimeout(init, 2000);
+  });
+})();
+</script></body></html>

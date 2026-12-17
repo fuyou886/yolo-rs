@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/paradise-sdk",
+    "crates/drvcheck",
+    "crates/yolod",
+    "crates/yolod-qnn",
+]
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
